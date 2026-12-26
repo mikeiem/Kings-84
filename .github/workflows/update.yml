@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      full:
+        description: Re-read everything for the current season
+        type: boolean
+        default: true
   schedule:
     # Every half hour while games are being played (UTC), then three quieter checks a day.
     - cron: '11,41 0-8 * * *'
@@ -30,7 +35,7 @@ jobs:
       - name: Fetch new data
         id: fetch
         continue-on-error: true
-        run: node scripts/update.mjs
+        run: node scripts/update.mjs ${{ inputs.full && '--force' || '' }}
       - name: Save new data
         if: steps.fetch.outcome == 'success'
         run: |

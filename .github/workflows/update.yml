@@ -1,0 +1,50 @@
+name: Update data and publish
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    # Every half hour while games are being played (UTC), then three quieter checks a day.
+    - cron: '11,41 0-8 * * *'
+    - cron: '23 12,17,21 * * *'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # If a source is down, the page is still published with the last good data.
+      - name: Fetch new data
+        id: fetch
+        continue-on-error: true
+        run: node scripts/update.mjs
+      - name: Save new data
+        if: steps.fetch.outcome == 'success'
+        run: |
+          old=$(git show HEAD:data/meta.json | node -p 'Math.floor((Date.now()-Date.parse(JSON.parse(require("fs").readFileSync(0)).checked))/864e5)' || echo 99)
+          git add data
+          # Commit when statistics changed, or every 20 days so GitHub keeps the schedule alive.
+          if git diff --cached --name-only | grep -q -v 'meta.json' || [ "$old" -ge 20 ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "Update Kings statistics"
+            git pull --rebase && git push
+          fi
+      - name: Collect site files
+        run: mkdir _site && cp -r index.html icon-180.png data _site/
+      - uses: actions/upload-pages-artifact@v5
+      - id: deploy
+        uses: actions/deploy-pages@v5

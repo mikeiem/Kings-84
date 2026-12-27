@@ -636,7 +636,7 @@ const pages = {
     <section class="panel"><header><h2>Sources for ${sl(S.label)}</h2></header><div class="scroll"><table><thead><tr><th>Source</th><th class="l">Used for</th><th class="l">Status</th></tr></thead><tbody>
     <tr><td><b>NHL game logs</b></td><td class="l">Goals, assists, plus/minus, ice time, shots</td><td class="l">${ok(S.sources.nhl)}</td></tr><tr><td><b>NHL event summaries</b></td><td class="l">EV, PP and PK time, hits, blocks, face-offs</td><td class="l">${S.sources.reports ? 'Working' : 'Some games missing'}</td></tr><tr><td><b>NHL schedule, rosters</b></td><td class="l">Record, results, player details</td><td class="l">${ok(S.sources.nhl)}</td></tr><tr><td><b><a href="https://moneypuck.com/data.htm" rel="noopener">MoneyPuck.com</a></b></td><td class="l">Expected goals, zone starts</td><td class="l">${S.sources.moneypuck ? 'Read ' + stamp(S.sources.moneypuck) : 'Not available'}</td></tr></tbody></table></div></section>
     <section class="panel pad prose"><h2>Accuracy check</h2><p>${c.players ? c.mismatches.length ? `Game logs were added up and compared with the NHL’s own season totals. These differ:` : `Game logs for all ${c.players} players were added up and compared with the NHL’s own season totals for games, goals, assists, points, plus/minus, shots and average ice time. Everything matches.` : 'No games have been played yet.'}</p>${c.mismatches.length ? `<ul>${c.mismatches.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${S.warnings.length ? `<ul>${S.warnings.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</section>
-    <section class="panel pad prose"><h2>Updates and limits</h2><ul><li>The NHL does not let other web pages read its data directly. A scheduled job collects it into this site instead, about every half hour on game nights and a few times a day otherwise. It can run late.</li><li>This is not a live scoreboard: a game counts once it is final.</li><li>MoneyPuck figures cover a player’s whole season. If he also played for another team, they include those games.</li><li>The NHL lists defensemen only as D. LD and RD are taken from the shooting hand, so a player on his off side will be labelled wrong.</li><li>Goals above are for games with the Kings. A traded player’s games elsewhere are listed on his own page. Goalies are left out.</li><li>On-ice expected goals and zone starts count 5-on-5 play only.</li></ul></section>
+    <section class="panel pad prose"><h2>Updates and limits</h2><ul><li>The NHL does not let other web pages read its data directly. A scheduled job collects it into this site instead, about every half hour on game nights and a few times a day otherwise. It can run late.</li><li>This is not a live scoreboard: a game counts once it is final.</li><li>Opened from an iPhone or iPad Home Screen? <b>Pull down from the top</b> to get the latest version.</li><li>MoneyPuck figures cover a player’s whole season. If he also played for another team, they include those games.</li><li>The NHL lists defensemen only as D. LD and RD are taken from the shooting hand, so a player on his off side will be labelled wrong.</li><li>Goals above are for games with the Kings. A traded player’s games elsewhere are listed on his own page. Goalies are left out.</li><li>On-ice expected goals and zone starts count 5-on-5 play only.</li></ul></section>
     <section class="panel pad"><h2>Statistics explained</h2><dl class="kv" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr));margin-top:14px">${['pm', 'pgp', 'toi', 'g60', 'p60', 'shp', 'att', 'evp', 'ppp', 'gwg', 'tk', 'gv', 'fop', 'ixg', 'ixgd', 'xgp', 'ozs', 'dzs'].map(k => `<div><dd>${esc(C[k].l)}</dd><dt>${esc(C[k].tip)}</dt></div>`).join('')}</dl></section>` };
   },
 
@@ -771,6 +771,75 @@ async function boot() {
 }
 boot();
 }
+/* ---------- Pull down for the latest version ----------
+   Safari does this itself in a normal tab. An app opened from the iPhone or iPad Home Screen has no such
+   gesture (and no reload button), so this adds it there. Everywhere else it does nothing.
+   busy():   return a short message to refuse, when a reload would lose something.
+   before(): runs just before the reload.   skip: parts of the page with their own drag. */
+(({ busy = () => "", before = () => {}, skip = "" }) => {
+  if (navigator.standalone !== true) return;
+  const FAR = 110, KEY = "pulledToRefresh", pill = document.createElement("div");
+  let from = null, dist = 0, working = false, timer = 0;
+  pill.setAttribute("role", "status");
+  pill.style.cssText = "position:fixed;left:50%;top:calc(8px + env(safe-area-inset-top));z-index:2147483000;transform:translate(-50%,-90px);opacity:0;" +
+    "background:#1e1e1e;color:#fff;border:1px solid #777;border-radius:20px;padding:8px 16px;font:600 15px/1.3 system-ui,-apple-system,sans-serif;white-space:nowrap;pointer-events:none";
+  document.body.append(pill);
+  const show = (d, text, glide) => {
+    clearTimeout(timer);
+    if (text) pill.textContent = text;
+    pill.style.transition = glide && !matchMedia("(prefers-reduced-motion:reduce)").matches ? "transform .2s,opacity .2s" : "none";
+    pill.style.opacity = d ? Math.min(1, d / 40) : 0;
+    pill.style.transform = `translate(-50%,${d ? Math.min(0, d - 60) : -90}px)`;
+  };
+  const say = text => { show(60, text, true); timer = setTimeout(() => show(0, "", true), 3000); };
+  // Only from the very top of the page, and never from a box, a window on top, or something being typed.
+  const canPull = t => {
+    if (!(t instanceof Element) || document.querySelector("dialog[open]") || t.closest("input,select,textarea,[contenteditable]") || skip && t.closest(skip)) return false;
+    if (document.activeElement?.matches("input:not([type=checkbox],[type=radio],[type=range],[type=button]),textarea,[contenteditable]")) return false;
+    if (scrollY > 0 || visualViewport && (visualViewport.scale > 1.01 || visualViewport.offsetTop > 0)) return false;   // zoomed in: dragging moves around
+    for (; t && t !== document.documentElement; t = t.parentElement)
+      if (t.scrollTop > 0 || getComputedStyle(t).position === "fixed") return false;
+    return true;
+  };
+  addEventListener("touchstart", e => {
+    dist = 0;
+    if (from?.on) show(0, "", true);
+    from = e.touches.length === 1 && !working && canPull(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, on: false } : null;
+  }, { passive: true });
+  addEventListener("touchmove", e => {
+    if (!from) return;
+    const x = e.touches[0].clientX - from.x, y = e.touches[0].clientY - from.y;
+    if (!from.on) {
+      if (e.touches.length > 1 || y <= 0 || Math.abs(x) > y) { if (x || y) from = null; return; }
+      from.on = true;
+    }
+    if (e.cancelable) e.preventDefault();
+    dist = Math.max(0, y);
+    show(dist, dist >= FAR ? "Let go to refresh" : "Pull down to refresh");
+  }, { passive: false });
+  addEventListener("touchend", () => {
+    if (!from?.on) return;
+    from = null;
+    if (dist >= FAR) refresh(); else show(0, "", true);
+  });
+  addEventListener("touchcancel", () => { if (from?.on) show(0, "", true); from = null; });
+  async function refresh() {
+    const why = busy();
+    if (why) return say(why);
+    working = true; show(60, "Getting the latest…", true);
+    // Fetch a fresh copy first: it replaces the saved one, and if there is no connection the open app stays as it is.
+    let ok = false;
+    try { const r = await fetch(location.pathname + location.search, { cache: "reload", signal: AbortSignal.timeout(15000) }); ok = r.ok && !!(await r.text()); } catch { /* offline */ }
+    working = false;
+    if (!ok) return say("Couldn't refresh. Check your connection.");
+    const late = busy();                       // something may have started while it was fetching
+    if (late) return say(late);
+    before();
+    try { sessionStorage.setItem(KEY, "1"); } catch { /* private mode */ }
+    location.reload();
+  }
+  try { if (sessionStorage.getItem(KEY)) { sessionStorage.removeItem(KEY); say("You have the latest version"); } } catch { /* private mode */ }
+})({});
 </script>
 </body>
 </html>
